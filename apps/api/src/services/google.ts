@@ -10,13 +10,17 @@ import type { GeoAddress, GeoTry } from './geocode.js';
 export interface Point { lat: number; lng: number }
 export interface GoogleRoute { meters: number; start: Point | null; end: Point | null; types: string[]; partial: boolean }
 export type GoogleFn = (origin: Point | string, destination: string) => Promise<GoogleRoute | null>;
-export interface GoogleDistance { km: number; point: Point | null; precision: 'number' | 'street' | 'cep' | 'bairro'; cached?: boolean }
+// approx: o Google não achou o endereço exato (partialMatch) ou só achou o CEP/bairro: a distância pode estar errada.
+export interface GoogleDistance { km: number; point: Point | null; precision: 'number' | 'street' | 'cep' | 'bairro'; cached?: boolean; approx?: boolean }
 
 const ROUTES_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 const GAP_MS = 100;
 const MAX_WAITING = 8;
 const COOLDOWN_MS = 15 * 60_000;
 const CACHE_DAYS = 90;
+// Ponto achado a mais que isso (em linha reta) da loja é outra cidade: com nome de rua comum ("Rua Dois") e endereço que o
+// Google não conhece, ele devolve uma rua de mesmo nome longe daqui. Nesse caso conta como "não achou".
+export const MAX_STRAIGHT_KM = 30;
 
 const q = { last: 0, queue: Promise.resolve() as Promise<unknown>, waiting: 0 };
 let cooldownUntil = 0;
@@ -108,7 +112,8 @@ export function addressLine(a: GeoAddress) {
   return parts.filter(Boolean).join(', ');
 }
 
-const keyOf = (store: Point, text: string) => `google|${store.lat.toFixed(4)},${store.lng.toFixed(4)}|${normalizeName(text)}`;
+// "g2": versão da chave. Os resultados da versão anterior (que aceitava rua de outra cidade) não são mais usados.
+const keyOf = (store: Point, text: string) => `g2|${store.lat.toFixed(4)},${store.lng.toFixed(4)}|${normalizeName(text)}`;
 
 // Distância de carro da loja até o endereço. Devolve null se não houver chave, se o Google não achar o endereço com
 // precisão suficiente ou se falhar (o motivo vai no trace).
@@ -132,13 +137,28 @@ export async function googleDistance(db: Db, store: Point, text: string, trace?:
     trace?.push({ provider: 'google', query: text, result: 'não achou', detail: r ? `só achou: ${r.types.join(', ')}` : undefined });
     return null;
   }
-  trace?.push({ provider: 'google', query: text, result: 'achou', detail: r.partial ? 'parecido (confira o endereço)' : undefined });
-  await db.query(
-    `INSERT INTO route_cache (route_key, distance_m) VALUES ($1,$2)
-     ON CONFLICT (route_key) DO UPDATE SET distance_m = EXCLUDED.distance_m, created_at = now()`,
-    [key, r.meters],
-  );
-  return { km: Math.round(r.meters / 10) / 100, point: r.end, precision };
+  const straight = r.end ? straightKm(store, r.end) : null;
+  if (straight != null && straight > MAX_STRAIGHT_KM) {
+    trace?.push({ provider: 'google', query: text, result: 'não achou', detail: `achou um endereço parecido em outra cidade (${straight.toFixed(0)} km em linha reta)` });
+    return null;
+  }
+  const approx = r.partial || precision === 'cep' || precision === 'bairro';
+  trace?.push({ provider: 'google', query: text, result: 'achou', detail: approx ? 'aproximado: o Google não achou o endereço exato (confira com o cliente)' : undefined });
+  // Só o resultado exato fica guardado: o aproximado é medido de novo (e marcado) a cada vez.
+  if (!approx) {
+    await db.query(
+      `INSERT INTO route_cache (route_key, distance_m) VALUES ($1,$2)
+       ON CONFLICT (route_key) DO UPDATE SET distance_m = EXCLUDED.distance_m, created_at = now()`,
+      [key, r.meters],
+    );
+  }
+  return { km: Math.round(r.meters / 10) / 100, point: r.end, precision, approx };
+}
+
+function straightKm(a: Point, b: Point) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
 // Ponto de um endereço escrito (usado para localizar a loja): rota do endereço até ele mesmo, lendo o ponto de partida.
