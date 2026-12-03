@@ -120,6 +120,9 @@ export function OrderDetail({ id, version, onClose, onChanged }: { id: string; v
           ))}
         </ul>
         {o.notes && <div className="note">Observação do pedido: {o.notes}</div>}
+        {!pickup && o.delivery_distance_approx && (
+          <div className="note">Endereço aproximado: o Google não achou esse endereço exato, então a distância e a taxa podem estar erradas. Confira o endereço com o cliente antes de despachar.</div>
+        )}
         <div className="totals">
           <div><span>Subtotal</span><span>{brl(o.subtotal_cents)}</span></div>
           {pickup ? <div><span>Retirada na loja</span><span>sem taxa</span></div> : <div><span>Taxa de entrega{o.delivery_distance_km != null ? ` (${Number(o.delivery_distance_km).toFixed(1).replace('.', ',')} km, ${o.delivery_distance_by === 'route' ? 'pelas ruas' : 'linha reta'})` : ''}</span><span>{o.delivery_fee_pending ? <strong>A COMBINAR (bairro sem taxa definida)</strong> : brl(o.delivery_fee_cents)}</span></div>}
