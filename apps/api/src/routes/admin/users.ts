@@ -5,7 +5,7 @@ import { pool, tx } from '../../db/pool.js';
 import { audit } from '../../lib/audit.js';
 import { AppError, badRequest, notFound } from '../../lib/errors.js';
 import { parse } from '../../lib/validate.js';
-import { hashPassword, requireRole, validatePasswordStrength } from '../../auth.js';
+import { hashPassword, loginSchema, requireRole, validatePasswordStrength } from '../../auth.js';
 
 const roleEnum = z.enum(['owner', 'manager', 'staff']);
 
@@ -22,7 +22,7 @@ export async function adminUserRoutes(app: FastifyInstance) {
   });
 
   app.post('/users', ownerOnly, async (req) => {
-    const b = parse(z.object({ name: z.string().trim().min(2).max(80), email: z.string().email().max(120), role: roleEnum, password: z.string().max(200) }), req.body);
+    const b = parse(z.object({ name: z.string().trim().min(2).max(80), email: loginSchema, role: roleEnum, password: z.string().max(200) }), req.body);
     const weak = validatePasswordStrength(b.password);
     if (weak) throw badRequest('weak_password', weak);
     return tx(async (db) => {
@@ -34,7 +34,7 @@ export async function adminUserRoutes(app: FastifyInstance) {
         await audit(db, actor(req), 'user.create', 'admin_user', r.rows[0].id, { email: b.email, role: b.role });
         return { id: r.rows[0].id };
       } catch (e: any) {
-        if (e.code === '23505') throw badRequest('duplicate_email', 'Já existe um usuário com esse e-mail.');
+        if (e.code === '23505') throw badRequest('duplicate_email', 'Já existe um usuário com esse login.');
         throw e;
       }
     });
@@ -42,24 +42,35 @@ export async function adminUserRoutes(app: FastifyInstance) {
 
   app.put<{ Params: { id: string } }>('/users/:id', ownerOnly, async (req) => {
     const id = parse(z.string().uuid(), req.params.id);
-    const b = parse(z.object({ name: z.string().trim().min(2).max(80), role: roleEnum, active: z.boolean(), password: z.string().max(200).optional() }), req.body);
+    const b = parse(z.object({ name: z.string().trim().min(2).max(80), role: roleEnum, active: z.boolean(), email: loginSchema.optional(), password: z.string().max(200).optional() }), req.body);
     if (id === req.admin!.userId && (b.role !== 'owner' || !b.active)) throw badRequest('self_lockout', 'Você não pode remover seu próprio acesso de dono.');
     if (b.password) {
       const weak = validatePasswordStrength(b.password);
       if (weak) throw badRequest('weak_password', weak);
     }
+    const passwordHash = b.password ? await hashPassword(b.password) : null;
     return tx(async (db) => {
-      const r = await db.query(
-        `UPDATE admin_users SET name=$3, role=$4, active=$5, password_hash = COALESCE($6, password_hash), failed_logins = 0, locked_until = NULL
-          WHERE id=$1 AND store_id=$2`,
-        [id, req.admin!.storeId, b.name, b.role, b.active, b.password ? await hashPassword(b.password) : null],
-      );
+      const before = (await db.query('SELECT email FROM admin_users WHERE id=$1 AND store_id=$2', [id, req.admin!.storeId])).rows[0];
+      if (!before) throw notFound('Usuário');
+      const loginChanged = !!b.email && b.email !== before.email;
+      let r;
+      try {
+        r = await db.query(
+          `UPDATE admin_users SET name=$3, role=$4, active=$5, password_hash = COALESCE($6, password_hash), email = COALESCE($7, email),
+                  failed_logins = 0, locked_until = NULL
+            WHERE id=$1 AND store_id=$2`,
+          [id, req.admin!.storeId, b.name, b.role, b.active, passwordHash, loginChanged ? b.email : null],
+        );
+      } catch (e: any) {
+        if (e.code === '23505') throw badRequest('duplicate_email', 'Já existe um usuário com esse login.');
+        throw e;
+      }
       if (!r.rowCount) throw notFound('Usuário');
       const owners = await db.query(`SELECT count(*)::int AS n FROM admin_users WHERE store_id = $1 AND role = 'owner' AND active`, [req.admin!.storeId]);
       if (owners.rows[0].n === 0) throw badRequest('last_owner', 'A loja precisa de pelo menos um dono ativo.');
       // Desativar ou trocar senha derruba as sessões abertas do usuário.
       if (!b.active || b.password) await db.query('UPDATE admin_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [id]);
-      await audit(db, actor(req), 'user.update', 'admin_user', id, { name: b.name, role: b.role, active: b.active, passwordChanged: !!b.password });
+      await audit(db, actor(req), 'user.update', 'admin_user', id, { name: b.name, role: b.role, active: b.active, passwordChanged: !!b.password, ...(loginChanged ? { loginFrom: before.email, loginTo: b.email } : {}) });
       return { ok: true };
     });
   });

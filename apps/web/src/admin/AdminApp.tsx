@@ -90,7 +90,7 @@ function Login({ onLogin }: { onLogin: (u: AdminUser) => void }) {
       <form className="card a-login-card" onSubmit={submit}>
         <img src="/brand/logo-rangasso-trim.png" alt="Rangasso" className="a-login-logo" />
         <h1>Painel do delivery</h1>
-        <label className="field"><span>E-mail</span><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+        <label className="field"><span>Usuário ou e-mail</span><input type="text" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
         <label className="field"><span>Senha</span><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
         {error && <div className="alert alert-error" role="alert">{error}</div>}
         <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Entrando…' : 'Entrar'}</button>

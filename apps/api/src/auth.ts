@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import argon2 from 'argon2';
 import { pool } from './db/pool.js';
@@ -18,6 +19,15 @@ const LOCK_MINUTES = 15;
 
 export const hashPassword = (pw: string) => argon2.hash(pw, { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
 
+// Login do painel: um e-mail ou um nome de usuário simples (ex.: "rangasso"). Sempre em minúsculas.
+export const loginSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, 'O login precisa ter pelo menos 3 caracteres.')
+  .max(120)
+  .regex(/^[a-z0-9._@+-]+$/, 'Use só letras sem acento, números e . _ - @ no login (sem espaços).');
+
 export function validatePasswordStrength(pw: string): string | null {
   if (pw.length < 10) return 'A senha precisa ter pelo menos 10 caracteres.';
   if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return 'A senha precisa ter letras e números.';
@@ -36,7 +46,7 @@ export async function login(email: string, password: string, ip: string, userAge
   if (!user) {
     dummyHash ??= await hashPassword('senha-inexistente-123');
     await argon2.verify(dummyHash, password).catch(() => false);
-    throw new AppError(401, 'invalid_credentials', 'E-mail ou senha incorretos.');
+    throw new AppError(401, 'invalid_credentials', 'Usuário ou senha incorretos.');
   }
   if (user.locked_until && new Date(user.locked_until) > new Date()) {
     throw new AppError(429, 'account_locked', 'Muitas tentativas. Tente novamente em alguns minutos.');
@@ -50,7 +60,7 @@ export async function login(email: string, password: string, ip: string, userAge
       [user.id, MAX_FAILED, LOCK_MINUTES],
     );
     await pool.query(`INSERT INTO audit_log (store_id, user_id, action, ip) VALUES ($1,$2,'auth.login_failed',$3)`, [user.store_id, user.id, ip]);
-    throw new AppError(401, 'invalid_credentials', 'E-mail ou senha incorretos.');
+    throw new AppError(401, 'invalid_credentials', 'Usuário ou senha incorretos.');
   }
   const token = newToken();
   await pool.query(

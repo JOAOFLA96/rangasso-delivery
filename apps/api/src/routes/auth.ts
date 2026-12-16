@@ -9,7 +9,7 @@ import { SESSION_COOKIE, loadSession, login, revokeSession, setSessionCookie } f
 export async function authRoutes(app: FastifyInstance) {
   app.post('/login', { config: { rateLimit: { max: config.LOGIN_RATE_LIMIT, timeWindow: '5 minutes' } } }, async (req, reply) => {
     if (req.headers['x-requested-with'] !== 'rangasso') throw new AppError(403, 'csrf', 'Requisição bloqueada.');
-    const body = parse(z.object({ email: z.string().email().max(120), password: z.string().min(1).max(200) }), req.body);
+    const body = parse(z.object({ email: z.string().trim().min(1).max(120), password: z.string().min(1).max(200) }), req.body);
     const { token, user } = await login(body.email, body.password, req.ip, String(req.headers['user-agent'] ?? ''));
     setSessionCookie(reply, token);
     return { user };

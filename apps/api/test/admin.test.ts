@@ -202,6 +202,24 @@ describe('usuários', () => {
     const self = await app.inject({ method: 'PUT', url: `/api/admin/users/${me}`, headers: h, payload: { name: 'dono', role: 'staff', active: true } });
     expect(self.json().error.code).toBe('self_lockout');
   });
+
+  it('dono troca o próprio login de e-mail para um nome de usuário e entra com ele', async () => {
+    const h = await loginAs(app, 'dono@t.local');
+    const me = (await app.inject({ method: 'GET', url: '/api/auth/me', headers: h })).json().user.id;
+    const bad = await app.inject({ method: 'PUT', url: `/api/admin/users/${me}`, headers: h, payload: { name: 'dono', role: 'owner', active: true, email: 'com espaço' } });
+    expect(bad.statusCode).toBe(400);
+    const dup = await app.inject({ method: 'PUT', url: `/api/admin/users/${me}`, headers: h, payload: { name: 'dono', role: 'owner', active: true, email: 'gerente@t.local' } });
+    expect(dup.json().error.code).toBe('duplicate_email');
+    const ok = await app.inject({ method: 'PUT', url: `/api/admin/users/${me}`, headers: h, payload: { name: 'dono', role: 'owner', active: true, email: ' Rangasso ', password: 'rangasso123' } });
+    expect(ok.statusCode).toBe(200);
+    const login = (email: string, password: string) =>
+      app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'x-requested-with': 'rangasso' }, payload: { email, password } });
+    expect((await login('dono@t.local', 'rangasso123')).statusCode).toBe(401);
+    expect((await login('dono@t.local', PASSWORD)).statusCode).toBe(401);
+    const res = await login('RANGASSO', 'rangasso123');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().user.email).toBe('rangasso');
+  });
 });
 
 describe('primeiro usuário pela hospedagem (INITIAL_ADMIN_*)', () => {
