@@ -228,6 +228,7 @@ async function resolveDelivery(db: Db, storeId: string, settings: any, ref: Hood
     const store = { lat: settings.store_lat, lng: settings.store_lng };
     const full = { ...addr, neighborhood: name };
     let dist: Distance | null = null;
+    let approx = false;
     if (ruleReady(rule)) {
       let mapsDown = !googleEnabled();
       if (googleEnabled()) {
@@ -235,6 +236,7 @@ async function resolveDelivery(db: Db, storeId: string, settings: any, ref: Hood
         const g = await googleDistance(db, store, addressLine(full), trace);
         if (g) dist = { km: g.km, by: 'route' };
         else mapsDown = trace.some((t) => t.result === 'erro');
+        approx = !!g?.approx;
         // Google respondeu e não achou o endereço: o cliente precisa conferir o CEP.
         if (!g && !mapsDown) throw badRequest('address_not_found', 'Não encontramos esse endereço no mapa. Confira o CEP e o número da casa.', { field: 'address.cep' });
       } else {
@@ -248,7 +250,7 @@ async function resolveDelivery(db: Db, storeId: string, settings: any, ref: Hood
       }
       // ...ou a taxa que o bairro ganhou nas entregas anteriores.
       if (!dist && mapsDown && hood && hood.active && !hood.fee_pending) {
-        return { hood, fee: hood.fee_cents as number, feePending: false, distanceKm: null as number | null, distanceBy: null as 'route' | 'straight' | null, source: 'neighborhood' as const };
+        return { hood, fee: hood.fee_cents as number, feePending: false, distanceKm: null as number | null, distanceBy: null as 'route' | 'straight' | null, source: 'neighborhood' as const, approx: false };
       }
       if (!dist && googleEnabled()) throw badRequest('address_not_found', 'Não conseguimos calcular a entrega agora. Confira o CEP e o número da casa.', { field: 'address.cep' });
     }
@@ -261,7 +263,7 @@ async function resolveDelivery(db: Db, storeId: string, settings: any, ref: Hood
       }
       if (hood && !hood.active) throw badRequest('area_not_served', 'Ainda não entregamos nesse bairro.');
       // Todo endereço medido fica guardado (CEP, número, rua, bairro, km e taxa) para servir de plano B.
-      if (create && dist.by === 'route') await saveMeasuredAddress(db, storeId, full, km, fee);
+      if (create && dist.by === 'route' && !approx) await saveMeasuredAddress(db, storeId, full, km, fee);
       // Cadastro automático: bairro novo entra (ou bairro "a combinar" é atualizado) com a taxa desta distância.
       // Bairro com taxa já definida não é alterado. Fica guardado para servir de reserva no futuro.
       if (create && name && (!hood || hood.fee_pending)) {
@@ -278,7 +280,7 @@ async function resolveDelivery(db: Db, storeId: string, settings: any, ref: Hood
       }
       return {
         hood: hood ?? { id: null, name, city: cleanText(ref.city ?? addr.city ?? '', 80), min_order_cents: null },
-        fee, feePending: false, distanceKm: km, distanceBy: dist.by as 'route' | 'straight' | null, source: 'distance' as const,
+        fee, feePending: false, distanceKm: km, distanceBy: dist.by as 'route' | 'straight' | null, source: 'distance' as const, approx,
       };
     }
   }
@@ -286,14 +288,14 @@ async function resolveDelivery(db: Db, storeId: string, settings: any, ref: Hood
   const n = await resolveHood(db, storeId, settings, ref, create);
   if (!n || !n.active) throw badRequest('area_not_served', 'Ainda não entregamos nesse bairro.', { field: 'address.neighborhoodId' });
   const feePending = !!n.fee_pending;
-  return { hood: n, fee: feePending ? 0 : (n.fee_cents as number), feePending, distanceKm: null as number | null, distanceBy: null as 'route' | 'straight' | null, source: 'neighborhood' as const };
+  return { hood: n, fee: feePending ? 0 : (n.fee_cents as number), feePending, distanceKm: null as number | null, distanceBy: null as 'route' | 'straight' | null, source: 'neighborhood' as const, approx: false };
 }
 
 // Prévia usada pelo carrinho (mesma regra do pedido, sem gravar nada).
 // Retirada na loja: sem bairro, sem taxa.
 const PICKUP_DELIVERY = {
   hood: { id: null, name: '', city: '', min_order_cents: null as number | null },
-  fee: 0, feePending: false, distanceKm: null as number | null, distanceBy: null as 'route' | 'straight' | null, source: 'pickup' as const,
+  fee: 0, feePending: false, distanceKm: null as number | null, distanceBy: null as 'route' | 'straight' | null, source: 'pickup' as const, approx: false,
 };
 
 export async function quote(
@@ -307,6 +309,7 @@ export async function quote(
   let feePending = false;
   let km: number | null = null;
   let kmBy: 'route' | 'straight' | null = null;
+  let approx = false;
   let minOrder = settings.min_order_cents as number;
   if (pickup) {
     if (!settings.accepts_pickup) throw badRequest('pickup_not_accepted', 'A retirada na loja não está disponível no momento.', { field: 'fulfillment' });
@@ -317,6 +320,7 @@ export async function quote(
     fee = d.fee;
     km = d.distanceKm;
     kmBy = d.distanceBy;
+    approx = d.approx;
     if (d.hood.min_order_cents != null) minOrder = Math.max(minOrder, d.hood.min_order_cents);
   }
   const savings = priced.reduce((s, i) => s + (i.regularPriceCents - i.unitPriceCents) * i.quantity, 0);
@@ -339,6 +343,8 @@ export async function quote(
     deliveryFeePending: feePending,
     deliveryDistanceKm: km,
     deliveryDistanceBy: kmBy,
+    // Endereço que o Google não achou exato: a distância pode estar errada.
+    deliveryDistanceApprox: approx,
     discountCents: discount,
     totalCents: fee == null ? null : subtotal + fee - discount,
     coupon: coupon && { code: coupon.code, label: coupon.label, description: coupon.description, kind: coupon.kind, discountCents: coupon.discountCents },
@@ -427,15 +433,15 @@ export async function createOrder(input: CreateOrderInput, storeId: string, ipHa
         `INSERT INTO orders (store_id, number, public_token, idempotency_key, request_hash, customer_name, customer_phone, cep, street,
             street_number, complement, reference, neighborhood_id, neighborhood_name, city, notes, payment_method, change_for_cents,
             subtotal_cents, delivery_fee_cents, discount_cents, total_cents, customer_ip_hash, delivery_fee_pending,
-            delivery_distance_km, delivery_fee_source, fulfillment, delivery_distance_by, coupon_id, coupon_code)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)
+            delivery_distance_km, delivery_fee_source, fulfillment, delivery_distance_by, coupon_id, coupon_code, delivery_distance_approx)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
          RETURNING *`,
         [
           storeId, number, newToken(24), input.idempotencyKey, hash, cleanText(input.customer.name, 80), phone, cep,
           cleanText(addr?.street ?? '', 120), cleanText(addr?.number ?? '', 15), cleanText(addr?.complement ?? '', 80),
           cleanText(addr?.reference ?? '', 120), hood.id, hood.name, hood.city, cleanText(input.notes, 300),
           input.payment.method, changeFor, subtotal, fee, discount, total, ipHash, feePending,
-          delivery.distanceKm, delivery.source, input.fulfillment, delivery.distanceBy, coupon?.id ?? null, coupon?.code ?? null,
+          delivery.distanceKm, delivery.source, input.fulfillment, delivery.distanceBy, coupon?.id ?? null, coupon?.code ?? null, delivery.approx,
         ],
       );
       const order = o.rows[0];

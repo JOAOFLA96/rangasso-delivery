@@ -117,6 +117,32 @@ describe('taxa por km', () => {
     expect(r.error.code).toBe('address_not_found');
   });
 
+  it('Google: rua de mesmo nome em outra cidade conta como não achou; endereço aproximado fica marcado no pedido', async () => {
+    const asked: string[] = [];
+    setGoogle(async (_o, dest) => {
+      asked.push(dest);
+      // "Rua Dois" que o Google não conhece aqui: ele devolve uma Rua Dois a ~340 km.
+      if (dest.includes('Rua Dois')) return { meters: 337900, start: null, end: { lat: -21.5, lng: -49.8 }, types: ['route'], partial: true };
+      if (dest.includes('Rua Um')) return { meters: 3200, start: null, end: { lat: -23.08, lng: -47.19 }, types: ['route'], partial: true };
+      return { meters: 1500, start: null, end: { lat: -23.09, lng: -47.2 }, types: ['street_address'], partial: false };
+    });
+    const q = (street: string) => app.inject({ method: 'POST', url: '/api/public/quote', payload: { items: orderBody(f).items, address: { street, number: '10', city: 'Indaiatuba', state: 'SP', cep: '13340155' } } });
+    const far = (await q('Rua Dois')).json();
+    expect(far.error.code).toBe('address_not_found');
+    expect(far.error.message).not.toMatch(/km da loja/);
+    // Aproximado: cobra pela distância, avisa no pedido e não guarda (nem no cache nem no plano B).
+    expect((await q('Rua Um')).json()).toMatchObject({ deliveryDistanceKm: 3.2, deliveryFeeCents: 800, deliveryDistanceApprox: true });
+    await q('Rua Um');
+    expect(asked.filter((d) => d.includes('Rua Um'))).toHaveLength(2);
+    const res = await post(orderBody(f, { address: addr('Rua Um', { cep: '13331-040', neighborhoodId: undefined, neighborhoodName: 'Jardim Europa' }) }));
+    expect(res.statusCode).toBe(201);
+    const o = (await pool.query('SELECT delivery_distance_approx, delivery_distance_km FROM orders WHERE public_token = $1', [res.json().token])).rows[0];
+    expect(o).toMatchObject({ delivery_distance_approx: true, delivery_distance_km: '3.20' });
+    expect((await pool.query('SELECT count(*)::int c FROM delivery_addresses')).rows[0].c).toBe(0);
+    // Exato: sem aviso.
+    expect((await q('Rua Certa')).json()).toMatchObject({ deliveryDistanceKm: 1.5, deliveryDistanceApprox: false });
+  });
+
   it('plano B: cada endereço medido fica guardado; Google fora do ar usa o endereço, o CEP ou o bairro salvo', async () => {
     let down = false;
     setGoogle(async (_o, dest) => {
