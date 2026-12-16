@@ -6,7 +6,7 @@ const PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'devpassword123';
 
 async function login(page: Page) {
   await page.goto('/admin');
-  await page.getByLabel('E-mail').fill(EMAIL);
+  await page.getByLabel('Usuário ou e-mail').fill(EMAIL);
   await page.getByLabel('Senha').fill(PASSWORD);
   await page.getByRole('button', { name: 'Entrar' }).click();
   await expect(page.getByRole('link', { name: 'Pedidos' })).toBeVisible();

@@ -7,7 +7,7 @@ const PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? 'devpassword123';
 async function login(page: Page) {
   await page.goto('/admin');
   await expect(page).toHaveURL(/\/admin\/login/);
-  await page.getByLabel('E-mail').fill(EMAIL);
+  await page.getByLabel('Usuário ou e-mail').fill(EMAIL);
   await page.getByLabel('Senha').fill(PASSWORD);
   await page.getByRole('button', { name: 'Entrar' }).click();
   await expect(page.getByRole('link', { name: 'Pedidos' })).toBeVisible();
@@ -44,10 +44,10 @@ test.beforeEach(async () => {
 test('rotas do painel exigem login e senha errada é recusada', async ({ page }) => {
   await page.goto('/admin/configuracoes/cardapio');
   await expect(page).toHaveURL(/\/admin\/login/);
-  await page.getByLabel('E-mail').fill(EMAIL);
+  await page.getByLabel('Usuário ou e-mail').fill(EMAIL);
   await page.getByLabel('Senha').fill('senha-errada');
   await page.getByRole('button', { name: 'Entrar' }).click();
-  await expect(page.getByText('E-mail ou senha incorretos.')).toBeVisible();
+  await expect(page.getByText('Usuário ou senha incorretos.')).toBeVisible();
 });
 
 test('pedido novo aparece em tempo real e o status avança', async ({ page, request }) => {

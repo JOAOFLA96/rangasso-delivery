@@ -21,7 +21,7 @@ export function UsersSettings() {
       </div>
       <p className="muted small">Dono: tudo, inclusive usuários. Gerente: cardápio, entrega, impressora, cancelamentos. Atendente: pedidos, esgotar produto e imprimir.</p>
       <table className="a-table">
-        <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Último acesso</th><th /></tr></thead>
+        <thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Último acesso</th><th /></tr></thead>
         <tbody>
           {users.map((u) => (
             <tr key={u.id} className={u.active ? '' : 'inactive'}>
@@ -44,7 +44,7 @@ function UserModal({ u, onClose, onSaved }: { u: Partial<UserRow>; onClose: () =
   const [f, setF] = useState({ name: u.name ?? '', email: u.email ?? '', role: u.role ?? 'staff', active: u.active ?? true, password: '' });
   async function save() {
     try {
-      if (u.id) await api(`/api/admin/users/${u.id}`, { method: 'PUT', body: { name: f.name, role: f.role, active: f.active, ...(f.password ? { password: f.password } : {}) } });
+      if (u.id) await api(`/api/admin/users/${u.id}`, { method: 'PUT', body: { name: f.name, role: f.role, active: f.active, email: f.email, ...(f.password ? { password: f.password } : {}) } });
       else await api('/api/admin/users', { body: f });
       toast('Usuário salvo');
       onSaved();
@@ -55,7 +55,10 @@ function UserModal({ u, onClose, onSaved }: { u: Partial<UserRow>; onClose: () =
   return (
     <Modal title={u.id ? 'Editar usuário' : 'Novo usuário'} onClose={onClose} footer={<button className="btn btn-primary btn-block" onClick={save}>Salvar</button>}>
       <label className="field"><span>Nome</span><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} /></label>
-      <label className="field"><span>E-mail</span><input type="email" value={f.email} disabled={!!u.id} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
+      <label className="field"><span>Login (usuário ou e-mail)</span>
+        <input type="text" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={f.email} maxLength={120} onChange={(e) => setF({ ...f, email: e.target.value.toLowerCase().replace(/\s/g, '') })} />
+        <span className="hint">Ex.: rangasso. Sem espaços nem acentos. É o que a pessoa digita para entrar no painel.</span>
+      </label>
       <label className="field"><span>Perfil</span>
         <select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as UserRow['role'] })}>
           <option value="staff">Atendente</option><option value="manager">Gerente</option><option value="owner">Dono</option>
