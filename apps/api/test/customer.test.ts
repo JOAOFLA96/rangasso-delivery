@@ -100,6 +100,12 @@ describe('avaliação do pedido', () => {
     expect(img.statusCode).toBe(200);
     expect(img.headers['content-type']).toBe('image/webp');
     expect((await sharp(img.rawPayload).metadata()).width).toBe(1200); // redimensionada
+    // Fica no banco, não no disco; a 2ª leitura vem do cache em memória, sem consultar o banco.
+    const rel = st.review.photoUrl.replace('/uploads/', '');
+    expect((await pool.query('SELECT length(content) AS n FROM stored_images WHERE path = $1', [rel])).rows[0].n).toBe(img.rawPayload.length);
+    await pool.query("UPDATE stored_images SET content = 'x'::bytea WHERE path = $1", [rel]);
+    const again = await app.inject({ method: 'GET', url: st.review.photoUrl });
+    expect(again.rawPayload.equals(img.rawPayload)).toBe(true);
 
     const h = await loginAs(app, 'atendente@t.local');
     const list = (await app.inject({ method: 'GET', url: '/api/admin/reviews', headers: h })).json();
