@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resetDb, seed, makeApp, orderBody, loginAs, pool, type Fixture } from './helpers.js';
@@ -140,6 +140,54 @@ describe('agente de impressão', () => {
     await pool.query(`UPDATE store_settings SET printer_connection = 'network', printer_host = '192.168.0.50', paper_columns = 42`);
     const r = await app.inject({ method: 'POST', url: '/api/agent/heartbeat', headers: agent, payload: { agentVersion: '1', printer: { mode: 'auto', target: '', online: null } } });
     expect(r.json().printer).toMatchObject({ connection: 'network', host: '192.168.0.50', port: 9100, columns: 42 });
+  });
+
+  it('agente sem trabalho não consulta o banco (banco grátis pode dormir)', async () => {
+    const hb = { agentVersion: '1.6.2', printer: { mode: 'network', target: '192.168.2.211:9100', online: true, checkedAt: new Date().toISOString() }, localQueue: 0 };
+    await app.inject({ method: 'POST', url: '/api/agent/heartbeat', headers: agent, payload: hb });
+    expect((await claim()).json().jobs).toHaveLength(0);
+    const q = vi.spyOn(pool, 'query');
+    const c = vi.spyOn(pool, 'connect');
+    try {
+      for (let i = 0; i < 3; i++) {
+        const r = await app.inject({ method: 'POST', url: '/api/agent/heartbeat', headers: agent, payload: { ...hb, printer: { ...hb.printer, checkedAt: new Date().toISOString() } } });
+        expect(r.json().printer).toBeTruthy();
+        expect((await claim()).json().jobs).toHaveLength(0);
+      }
+      expect(q).not.toHaveBeenCalled();
+      expect(c).not.toHaveBeenCalled();
+    } finally {
+      q.mockRestore();
+      c.mockRestore();
+    }
+    // O painel continua vendo o agente online, e pedido novo é entregue na próxima pergunta.
+    const st = (await app.inject({ method: 'GET', url: '/api/admin/printer/status', headers: admin })).json();
+    expect(st.devices[0]).toMatchObject({ online: true, agent_version: '1.6.2' });
+    await newOrder();
+    expect((await claim()).json().jobs).toHaveLength(1);
+  });
+
+  it('agente sem trabalho acorda na hora da retentativa sem ficar consultando', async () => {
+    await newOrder();
+    const [job] = (await claim()).json().jobs;
+    await report(job.id, 'failed', 'sem papel');
+    await pool.query(`UPDATE print_jobs SET next_attempt_at = now() + interval '1 second' WHERE id = $1`, [job.id]);
+    const t0 = Date.now();
+    const r = await app.inject({ method: 'GET', url: '/api/agent/jobs?wait=10', headers: agent });
+    expect(r.json().jobs.map((j: any) => j.id)).toEqual([job.id]);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  it('mudar a impressora no painel chega ao agente no próximo heartbeat', async () => {
+    const hb = { agentVersion: '1', printer: { mode: 'auto', target: '', online: null } };
+    await app.inject({ method: 'POST', url: '/api/agent/heartbeat', headers: agent, payload: hb });
+    const r = await app.inject({
+      method: 'PUT', url: '/api/admin/settings/printer', headers: admin,
+      payload: { printerModel: 'Epson TM-T20', printerConnection: 'network', printerHost: '192.168.2.211', printerPort: 9100, printerWindowsName: '', autoPrint: true, printCopies: 1, paperColumns: 48, receiptFooter: '' },
+    });
+    expect(r.statusCode, r.body).toBe(200);
+    const hb2 = await app.inject({ method: 'POST', url: '/api/agent/heartbeat', headers: agent, payload: hb });
+    expect(hb2.json().printer).toMatchObject({ connection: 'network', host: '192.168.2.211' });
   });
 
   it('reimpressão manual é registrada e numerada', async () => {

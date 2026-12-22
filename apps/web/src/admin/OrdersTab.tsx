@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, brl, formatDateTime, formatTime } from '../lib/api';
-import { beep, enableSound, useLiveEvents } from './live';
+import { beep, enableSound, useAutoRefresh, useLiveEvents } from './live';
 import { STATUS, PRINT, PAYMENT, fmtPhone, statusLabel, type Status, type PrintStatus } from './labels';
 import { OrderDetail } from './OrderDetail';
 import { useToast } from './ui';
@@ -33,11 +33,8 @@ export function OrdersTab() {
       setAgent(agentStatus(await api<PrinterStatus>('/api/admin/printer/status')));
     } catch { /* sem permissão ou sem rede: não mostra o aviso */ }
   }, []);
-  useEffect(() => {
-    loadAgent();
-    const t = setInterval(loadAgent, 30_000);
-    return () => clearInterval(t);
-  }, [loadAgent]);
+  useEffect(() => { loadAgent(); }, [loadAgent]);
+  useAutoRefresh(loadAgent, 30_000);
 
   const load = useCallback(async () => {
     const id = ++reqId.current;
@@ -65,10 +62,7 @@ export function OrdersTab() {
   }, [load, filters.q]);
 
   // Reserva: recarrega a cada 60 s mesmo se o tempo real falhar sem aviso.
-  useEffect(() => {
-    const t = setInterval(load, 60_000);
-    return () => clearInterval(t);
-  }, [load]);
+  useAutoRefresh(load, 60_000);
 
   const live = useLiveEvents(
     (type, data) => {

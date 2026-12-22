@@ -29,7 +29,8 @@ export function CardapioApp() {
   useEffect(() => {
     load();
     // Atualiza cardápio e status da loja periodicamente e ao voltar para a aba.
-    const t = setInterval(load, 120_000);
+    // Com a aba escondida não consulta (o banco grátis dorme); ao voltar, atualiza na hora.
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 120_000);
     const onVis = () => document.visibilityState === 'visible' && load();
     document.addEventListener('visibilitychange', onVis);
     return () => {

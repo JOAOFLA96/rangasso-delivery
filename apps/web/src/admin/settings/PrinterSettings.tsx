@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, formatDateTime } from '../../lib/api';
-import { useLiveEvents } from '../live';
+import { useAutoRefresh, useLiveEvents } from '../live';
 import { PRINT, type PrintStatus } from '../labels';
 import { canManage, useSession } from '../session';
 import { Confirm, Modal, Toggle, errorText, useToast } from '../ui';
@@ -24,11 +24,8 @@ export function PrinterSettings() {
   const [revoke, setRevoke] = useState<Device | null>(null);
 
   const loadStatus = useCallback(() => api<{ devices: Device[]; queue: QueueJob[] }>('/api/admin/printer/status').then(setStatus).catch(() => {}), []);
-  useEffect(() => {
-    loadStatus();
-    const t = setInterval(loadStatus, 15_000);
-    return () => clearInterval(t);
-  }, [loadStatus]);
+  useEffect(() => { loadStatus(); }, [loadStatus]);
+  useAutoRefresh(loadStatus, 15_000);
   useLiveEvents((type) => (type.startsWith('print') || type === 'agent.updated') && loadStatus(), loadStatus);
 
   async function testPrint() {

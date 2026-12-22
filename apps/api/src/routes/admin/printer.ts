@@ -8,6 +8,7 @@ import { newToken, sha256 } from '../../lib/security.js';
 import { parse } from '../../lib/validate.js';
 import { requireRole } from '../../auth.js';
 import { createPrintJob } from '../../services/print.js';
+import { forgetDevice, getPresence, markQueueDirty } from '../../lib/agentState.js';
 
 export const AGENT_ONLINE_SECONDS = 90;
 
@@ -31,6 +32,14 @@ export async function adminPrinterRoutes(app: FastifyInstance) {
         ORDER BY j.created_at DESC LIMIT 100`,
       [storeId],
     );
+    // O "visto por último" mais recente fica em memória (o agente não grava no banco a cada pergunta).
+    for (const d of devices.rows) {
+      const p = getPresence(d.id);
+      if (!p || (d.last_seen_at && new Date(d.last_seen_at) >= p.lastSeenAt)) continue;
+      d.last_seen_at = p.lastSeenAt;
+      d.last_ip = p.ip;
+      d.online = !d.revoked_at && Date.now() - p.lastSeenAt.getTime() < AGENT_ONLINE_SECONDS * 1000;
+    }
     return { devices: devices.rows, queue: queue.rows, onlineThresholdSeconds: AGENT_ONLINE_SECONDS };
   });
 
@@ -56,6 +65,8 @@ export async function adminPrinterRoutes(app: FastifyInstance) {
       // Trabalhos presos com este agente voltam para a fila / ficam incertos pela regra de lease.
       await db.query(`UPDATE print_jobs SET lease_expires_at = now() WHERE device_id = $1 AND status IN ('claimed','sending')`, [id]);
       await audit(db, actor(req), 'device.revoke', 'print_device', id);
+      forgetDevice(id);
+      markQueueDirty(req.admin!.storeId);
       return { ok: true };
     });
   });

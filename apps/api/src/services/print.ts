@@ -2,6 +2,7 @@ import type { Db } from '../db/pool.js';
 import { pool } from '../db/pool.js';
 import { AppError, badRequest, notFound } from '../lib/errors.js';
 import { formatPhone } from '../lib/text.js';
+import { markQueueDirty, setQueueNextCheck } from '../lib/agentState.js';
 import { config } from '../config.js';
 
 export const PRINT_STATUS_LABELS: Record<string, string> = {
@@ -98,6 +99,7 @@ export async function createPrintJob(
   )).rows[0];
   await db.query(`INSERT INTO print_job_events (job_id, store_id, event, detail) VALUES ($1,$2,'created',$3)`, [job.id, storeId, opts.kind]);
   if (opts.orderId) await syncOrderPrintStatus(db, opts.orderId);
+  markQueueDirty(storeId);
   return job as { id: string; kind: string; reprint_number: number };
 }
 
@@ -130,6 +132,20 @@ export async function recoverExpiredLeases(storeId: string) {
     if (j.order_id) await syncOrderPrintStatus(pool, j.order_id);
   }
   return r.rows as { id: string; order_id: string | null; status: string }[];
+}
+
+// Sem trabalho para entregar agora: guarda em memória quando a fila precisa ser olhada de novo
+// (retentativa agendada ou lease vencendo). Sem nada disso, só um trabalho novo ou alterado faz consultar o banco.
+export async function scheduleNextQueueCheck(storeId: string) {
+  const r = await pool.query(
+    `SELECT EXTRACT(EPOCH FROM LEAST(
+        (SELECT min(next_attempt_at) FROM print_jobs WHERE store_id = $1 AND status IN ('pending','failed') AND attempts < max_attempts),
+        (SELECT min(lease_expires_at) FROM print_jobs WHERE store_id = $1 AND status IN ('claimed','sending') AND lease_expires_at IS NOT NULL)
+      )) * 1000 AS at`,
+    [storeId],
+  );
+  const at = r.rows[0]?.at;
+  setQueueNextCheck(storeId, at == null ? Infinity : Number(at));
 }
 
 export async function claimJobs(storeId: string, deviceId: string, limit = 5) {
@@ -208,6 +224,7 @@ export async function reportJob(storeId: string, deviceId: string, jobId: string
     }
     if (j.order_id) await syncOrderPrintStatus(client, j.order_id);
     await client.query('COMMIT');
+    markQueueDirty(storeId);
     return { status, duplicate: false, orderId: j.order_id as string | null };
   } catch (e) {
     await client.query('ROLLBACK');
@@ -236,5 +253,6 @@ export async function resolveJob(db: Db, storeId: string, jobId: string, action:
   }
   await db.query(`INSERT INTO print_job_events (job_id, store_id, event, detail) VALUES ($1,$2,$3,$4)`, [jobId, storeId, `manual_${action}`, `usuário ${userId}`]);
   if (j.order_id) await syncOrderPrintStatus(db, j.order_id);
+  markQueueDirty(storeId);
   return j as { id: string; order_id: string | null };
 }
