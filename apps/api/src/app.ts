@@ -1,3 +1,4 @@
+import { invalidateStoreSnapshot } from './services/publicSnapshot.js';
 import Fastify, { type FastifyError } from 'fastify';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
@@ -102,6 +103,11 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(
     async (admin) => {
       registerAdminGuard(admin);
+      // Qualquer alteração feita pelo painel (horário, abrir/fechar, dados da loja...) vale na hora no cardápio.
+      admin.addHook('onSend', async (req, reply, payload) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD' && reply.statusCode < 400) invalidateStoreSnapshot();
+        return payload;
+      });
       await admin.register(adminOrderRoutes);
       await admin.register(adminMenuRoutes);
       await admin.register(adminSettingsRoutes);

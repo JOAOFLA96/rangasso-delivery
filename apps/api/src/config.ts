@@ -16,6 +16,8 @@ const schema = z.object({
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
   LOG_LEVEL: z.string().default('info'),
   // Limite de pedidos por IP a cada 5 minutos. Operadoras móveis compartilham IP (CGNAT), então não deixar baixo demais.
+  // Por quanto tempo a loja fechada responde da memória sem conferir o banco (0 = sempre confere; usado nos testes de navegador).
+  CLOSED_CACHE_SECONDS: z.coerce.number().int().min(0).default(21600),
   ORDER_RATE_LIMIT: z.coerce.number().int().positive().default(30),
   GLOBAL_RATE_LIMIT: z.coerce.number().int().positive().default(300),
   LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(10),

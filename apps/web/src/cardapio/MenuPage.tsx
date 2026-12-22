@@ -45,6 +45,9 @@ export function MenuPage({ data }: { data: MenuData }) {
     chipsRef.current?.querySelector(`[data-cat="${activeCat}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [activeCat]);
 
+  // Fora do horário o cardápio não fica no ar: só o aviso, o horário e o contato.
+  if (!store.open) return <ClosedPage data={data} />;
+
   const goTo = (id: string) => {
     const el = document.getElementById(`cat-${id}`);
     if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 110, behavior: 'smooth' });
@@ -144,6 +147,40 @@ export function MenuPage({ data }: { data: MenuData }) {
 
       {product && <ProductSheet product={product} onClose={() => setProduct(null)} canOrder={store.open} />}
       {cartOpen && <CartSheet store={store} onClose={() => setCartOpen(false)} onCheckout={() => navigate('/cardapio/checkout')} />}
+    </div>
+  );
+}
+
+function ClosedPage({ data }: { data: MenuData }) {
+  const { store } = data;
+  const whatsapp = store.whatsapp.replace(/\D/g, '');
+  return (
+    <div className="c-shell">
+      <StoreHeader store={store} />
+      <main className="c-main">
+        <div className="state-box c-closed">
+          <h2>{store.closedMessage || 'Estamos fechados no momento.'}</h2>
+          {store.nextOpening && <p className="c-closed-next">Abrimos <strong>{store.nextOpening}</strong>.</p>}
+          {store.hours.length > 0 && (
+            <div className="c-closed-hours">
+              <p className="muted small">Horário de pedidos</p>
+              <ul>{store.hours.map((h, i) => <li key={i}>{h.day}: {h.opensAt} às {h.closesAt}</li>)}</ul>
+            </div>
+          )}
+          {whatsapp && (
+            <a className="btn btn-primary" href={`https://wa.me/55${whatsapp}`} target="_blank" rel="noreferrer">Fale no WhatsApp</a>
+          )}
+        </div>
+        <RecentOrders />
+        <div className="c-info-row">
+          {myOrders().length > 0 && <Link to="/cardapio/pedidos">Meus pedidos</Link>}
+          <Link to="/cardapio/privacidade">Privacidade</Link>
+        </div>
+        <footer className="c-footer">
+          {store.address && <p>{store.address}</p>}
+          {store.phone && <p>Telefone: <a href={`tel:${store.phone.replace(/\D/g, '')}`}>{store.phone}</a></p>}
+        </footer>
+      </main>
     </div>
   );
 }

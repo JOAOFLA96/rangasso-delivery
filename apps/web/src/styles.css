@@ -78,6 +78,10 @@ input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible
 .field-error { display: block; color: var(--err); font-size: .875rem; margin-top: 4px; }
 .hint { display: block; color: var(--muted); font-size: .85rem; margin-top: 4px; }
 .state-box { padding: 48px 16px; text-align: center; display: grid; gap: 12px; justify-items: center; }
+.c-closed h2 { margin: 0; font-size: 1.25rem; }
+.c-closed-next { margin: 0; font-size: 1.05rem; }
+.c-closed-hours ul { list-style: none; margin: 4px 0 0; padding: 0; line-height: 1.7; }
+.c-closed-hours p { margin: 0; }
 
 /* Formulários ---------------------------------------------------------------- */
 .field { display: block; margin: 0 0 14px; }

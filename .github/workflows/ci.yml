@@ -47,6 +47,7 @@ jobs:
           E2E_DATABASE_URL: postgres://rangasso:ci_only_password@localhost:5432/rangasso_e2e
           ADMIN_PASSWORD: devpassword123
           LOGIN_RATE_LIMIT: '10000'
+          CLOSED_CACHE_SECONDS: '0'
           ORDER_RATE_LIMIT: '10000'
           GLOBAL_RATE_LIMIT: '100000'
         run: |
