@@ -12,6 +12,7 @@ import { distanceKm, geocodeAddress, geocodeText, type GeoTry } from '../../serv
 import { deliveryDistance, routingEnabled } from '../../services/routing.js';
 import { feeForKm, feeRule, ruleReady } from '../../services/orders.js';
 import { addressLine, googleDistance, googleEnabled, googleLocate } from '../../services/google.js';
+import { invalidatePrinterConfig } from '../../lib/agentState.js';
 import { distanceTiers } from '../../services/orders.js';
 
 const uuid = z.string().uuid();
@@ -140,6 +141,7 @@ export async function adminSettingsRoutes(app: FastifyInstance) {
       );
       await audit(db, actor(req), `settings.${section}`, 'store_settings', req.admin.storeId, { before, after: sets });
     });
+    invalidatePrinterConfig(req.admin.storeId);
   }
 
   app.put('/settings/store', canEdit, async (req) => {

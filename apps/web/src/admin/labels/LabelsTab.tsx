@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { api, formatDateTime, storage } from '../../lib/api';
 import { canManage, useSession } from '../session';
 import { Confirm, Modal, Toggle, errorText, useToast } from '../ui';
+import { useAutoRefresh } from '../live';
 import {
   DEFAULT_PREFS, LabelFace, STORAGE_LABELS, TYPE_LABELS, formatShelfLife, labelDate, loadPrefs, savePrefs, toLocalInput, useLabelPrinter,
   type LabelData, type LabelType, type PrintPrefs, type Storage,
@@ -234,7 +235,7 @@ function ExpiryList({ storeName, printer }: { storeName: string; printer: Printe
     }
   }, [showAll, q, toast]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
-  useEffect(() => { const t = setInterval(load, 60_000); return () => clearInterval(t); }, [load]);
+  useAutoRefresh(load, 60_000);
 
   function badge(p: LabelPrint) {
     if (p.status === 'used') return <span className="badge lbl-b-used">Usado</span>;

@@ -235,9 +235,10 @@ describe('primeiro usuário pela hospedagem (INITIAL_ADMIN_*)', () => {
       await pool.query('UPDATE print_devices SET created_by = NULL');
       await pool.query('DELETE FROM admin_users');
       await bootstrapAdmin(pool, () => {});
-      const u = (await pool.query(`SELECT role FROM admin_users WHERE email = 'novo@t.local'`)).rows[0];
+      // Banco novo: o dono já nasce com o login "rangasso" (mesma regra da migração 014).
+      const u = (await pool.query(`SELECT role FROM admin_users WHERE email = 'rangasso'`)).rows[0];
       expect(u.role).toBe('owner');
-      const login = await app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'x-requested-with': 'rangasso' }, payload: { email: 'novo@t.local', password: 'senha-forte-inicial-123' } });
+      const login = await app.inject({ method: 'POST', url: '/api/auth/login', headers: { 'x-requested-with': 'rangasso' }, payload: { email: 'rangasso', password: 'senha-forte-inicial-123' } });
       expect(login.statusCode).toBe(200);
       const h = { cookie: `rg_sess=${login.cookies.find((c) => c.name === 'rg_sess')!.value}` };
       expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: h })).json().user.role).toBe('owner');

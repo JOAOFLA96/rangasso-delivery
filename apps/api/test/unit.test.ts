@@ -69,3 +69,12 @@ describe('utilidades', () => {
     expect([1, 2, 3, 4, 5, 6, 9].map(backoffSeconds)).toEqual([5, 15, 30, 60, 120, 300, 300]);
   });
 });
+
+describe('endereço do banco', () => {
+  it('troca o endereço -pooler do Neon pelo direto', async () => {
+    const { directNeonUrl } = await import('../src/db/pool.js');
+    expect(directNeonUrl('postgresql://u:p@ep-long-star-abc123-pooler.c-5.us-west-2.aws.neon.tech/neondb?sslmode=require'))
+      .toBe('postgresql://u:p@ep-long-star-abc123.c-5.us-west-2.aws.neon.tech/neondb?sslmode=require');
+    expect(directNeonUrl('postgres://rangasso:x@localhost:5432/db')).toBe('postgres://rangasso:x@localhost:5432/db');
+  });
+});

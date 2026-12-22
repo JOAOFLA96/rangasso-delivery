@@ -32,10 +32,14 @@ export function OrderStatusPage({ store }: { store: StoreInfo }) {
         })
         .catch((e) => alive && setError(e.message));
     load();
-    const t = setInterval(load, 20_000);
+    // Aba escondida não consulta (o banco grátis dorme); ao voltar, atualiza na hora.
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 20_000);
+    const onVis = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       alive = false;
       clearInterval(t);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [token]);
 

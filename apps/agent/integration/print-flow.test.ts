@@ -73,9 +73,9 @@ async function stopAgent(signal: NodeJS.Signals = 'SIGTERM') {
   await new Promise((r) => p.once('exit', r));
 }
 
-async function adminFetch(pathname: string, body?: unknown) {
+async function adminFetch(pathname: string, body?: unknown, method?: string) {
   const r = await fetch(`${BASE}${pathname}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: method ?? (body === undefined ? 'GET' : 'POST'),
     headers: { cookie, 'x-requested-with': 'rangasso', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -262,15 +262,22 @@ describe('integração: pedido → painel → agente → impressora', () => {
 
   it('impressora trocada no painel passa a valer sem mexer no computador', async () => {
     const other = await new FakeNetworkPrinter().start();
-    await adminFetch('/api/admin/printer/status'); // sessão ok
-    await db.query(`UPDATE store_settings SET printer_port = $1`, [other.port]);
+    // Pela tela de Configurações › Impressora, como o dono faria (o servidor avisa o agente no próximo heartbeat).
+    const setPort = async (port: number) => {
+      const s = (await adminFetch('/api/admin/settings')).settings;
+      await adminFetch('/api/admin/settings/printer', {
+        printerModel: s.printerModel, printerConnection: s.printerConnection, printerHost: s.printerHost, printerPort: port,
+        printerWindowsName: s.printerWindowsName, autoPrint: s.autoPrint, printCopies: s.printCopies, paperColumns: s.paperColumns, receiptFooter: s.receiptFooter,
+      }, 'PUT');
+    };
+    await setPort(other.port);
     await sleep(33_000); // próximo heartbeat (até 30 s)
     const o = await placeOrder();
     await waitFor(async () => (await printStatus(o.id)) === 'printed', 15_000);
     const n = iconv.decode(Buffer.concat(other.received), 'cp860').split(`PEDIDO #${o.number}`).length - 1;
     expect(n).toBe(1);
     expect(ticketsFor(o.number)).toBe(0);
-    await db.query(`UPDATE store_settings SET printer_port = $1`, [printer.port]);
+    await setPort(printer.port);
     await other.stop();
   }, 80_000);
 

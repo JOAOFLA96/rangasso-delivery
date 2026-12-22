@@ -213,7 +213,7 @@ export default function MotoboyApp() {
   useEffect(() => {
     document.title = 'Minhas entregas — Rangasso';
     load();
-    const t = setInterval(() => { load(); tick((n) => n + 1); }, 20_000);
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); tick((n) => n + 1); }, 20_000);
     const onVis = () => document.visibilityState === 'visible' && load();
     document.addEventListener('visibilitychange', onVis);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
