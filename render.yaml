@@ -2,7 +2,8 @@
 # O banco fica fora do Render: o Postgres grátis do Render expira em ~30 dias e apaga os dados.
 # Use um Postgres externo (ex.: Neon grátis, conexão direta, sem "-pooler") e cole o endereço em DATABASE_URL.
 # Limitações do plano grátis: o site "dorme" após 15 min sem acesso (~30 s para acordar) e o disco é
-# temporário (fotos enviadas pelo painel somem quando o serviço reinicia).
+# temporário. As fotos (cardápio, logo, avaliações) ficam no banco (tabela stored_images), não no disco,
+# então não somem quando o serviço reinicia ou é atualizado.
 # Para operar de verdade, use um plano pago ou a implantação em VPS (docs/IMPLANTACAO.md).
 services:
   - type: web
