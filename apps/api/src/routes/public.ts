@@ -9,7 +9,8 @@ import { notFound } from '../lib/errors.js';
 import { imageUrl, publicMenu } from '../services/menu.js';
 import { createOrder, createOrderSchema, getOrderDetail, quote, statusLabel, PAYMENT_LABELS } from '../services/orders.js';
 import { currentStoreId, getOpenState, getSettings } from '../services/store.js';
-import { WEEKDAY_NAMES_PT } from '../services/storeHours.js';
+import { WEEKDAY_NAMES_PT, computeOpenState, type OpenMode } from '../services/storeHours.js';
+import { closedFromSnapshot, loadClosedDates, rememberSnapshot, snapshotGeneration } from '../services/publicSnapshot.js';
 import { savePushSubscription, vapidKeys } from '../services/push.js';
 import { processImage, storeImage } from '../lib/uploads.js';
 import { AppError, badRequest } from '../lib/errors.js';
@@ -26,10 +27,24 @@ async function orderByToken(token: string) {
 }
 
 export async function publicRoutes(app: FastifyInstance) {
+  // Loja fechada: responde da cópia em memória, sem acordar o banco.
+  const closedReply = () => {
+    const c = closedFromSnapshot();
+    if (!c) return null;
+    return { ...c.snapshot.body, open: false, closedMessage: c.snapshot.closedMessage, nextOpening: c.state.nextOpening };
+  };
+  const rejectIfClosed = () => {
+    const c = closedFromSnapshot();
+    if (c) throw new AppError(409, 'store_closed', c.snapshot.closedMessage || 'A loja está fechada no momento.');
+  };
+
   app.get('/store', async () => {
+    const cached = closedReply();
+    if (cached) return cached;
+    const gen = snapshotGeneration();
     const storeId = await currentStoreId();
     const s = await getSettings(pool, storeId);
-    const state = await getOpenState(pool, storeId, s);
+    const closedDates = await loadClosedDates(storeId);
     const hoods = await pool.query(
       `SELECT id, name, city, fee_cents, min_order_cents, fee_pending FROM neighborhoods WHERE store_id = $1 AND active ORDER BY sort_order, name`,
       [storeId],
@@ -39,7 +54,9 @@ export async function publicRoutes(app: FastifyInstance) {
          FROM opening_hours WHERE store_id = $1 ORDER BY weekday, opens_at`,
       [storeId],
     );
-    return {
+    const shifts = hours.rows.map((h) => ({ weekday: h.weekday, opens_at: h.opens_at, closes_at: h.closes_at }));
+    const state = computeOpenState(new Date(), s.timezone, s.open_mode as OpenMode, shifts, closedDates);
+    const body = {
       name: s.display_name,
       tagline: s.tagline,
       logoUrl: imageUrl(s.logo_path),
@@ -52,24 +69,26 @@ export async function publicRoutes(app: FastifyInstance) {
       minOrderCents: s.min_order_cents,
       eta: { min: s.eta_min_minutes, max: s.eta_max_minutes },
       payments: { cash: s.accepts_cash, pix: s.accepts_pix, card: s.accepts_card, pixInstructions: s.pix_instructions },
-      open: state.open,
-      closedMessage: state.open ? null : s.closed_message,
-      nextOpening: state.nextOpening,
       hours: hours.rows.map((h) => ({ weekday: h.weekday, day: WEEKDAY_NAMES_PT[h.weekday], opensAt: h.opens_at, closesAt: h.closes_at })),
       neighborhoods: hoods.rows.map((n) => ({ id: n.id, name: n.name, city: n.city, feeCents: n.fee_cents, minOrderCents: n.min_order_cents, feePending: n.fee_pending })),
       acceptUnlistedNeighborhoods: s.accept_unlisted_neighborhoods,
       acceptsPickup: s.accepts_pickup,
       deliveryFeeMode: s.delivery_fee_mode === 'distance' && s.store_lat != null ? 'distance' : 'neighborhood',
     };
+    rememberSnapshot({ storeId, timezone: s.timezone, openMode: s.open_mode as OpenMode, shifts, closedDates, closedMessage: s.closed_message, body }, gen);
+    return { ...body, open: state.open, closedMessage: state.open ? null : s.closed_message, nextOpening: state.nextOpening };
   });
 
   app.get('/menu', async (_req, reply) => {
-    const storeId = await currentStoreId();
     reply.header('cache-control', 'no-store');
+    // Fora do horário o cardápio não aparece (e o banco não é consultado).
+    if (closedFromSnapshot()) return { categories: [], closed: true };
+    const storeId = await currentStoreId();
     return { categories: await publicMenu(pool, storeId) };
   });
 
   app.post('/quote', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
+    rejectIfClosed();
     const body = parse(
       z.object({
         items: createOrderSchema.shape.items,
@@ -94,6 +113,7 @@ export async function publicRoutes(app: FastifyInstance) {
   });
 
   app.post('/orders', { config: { rateLimit: { max: config.ORDER_RATE_LIMIT, timeWindow: '5 minutes' } } }, async (req, reply) => {
+    rejectIfClosed();
     const input = parse(createOrderSchema, req.body);
     const storeId = await currentStoreId();
     const { order, created } = await createOrder(input, storeId, hashIp(req.ip));

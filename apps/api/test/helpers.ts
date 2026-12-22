@@ -1,4 +1,5 @@
 import { resetAgentState } from '../src/lib/agentState.js';
+import { resetStoreSnapshot } from '../src/services/publicSnapshot.js';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../src/db/pool.js';
 import { migrate } from '../src/db/migrate.js';
@@ -14,6 +15,7 @@ export async function resetDb() {
   await migrate(() => {});
   resetStoreCache();
   resetAgentState();
+  resetStoreSnapshot();
 }
 
 export interface Fixture {

@@ -88,13 +88,14 @@ test('fluxo completo de pedido com adicionais, validações e clique duplo', asy
   expect(o).toEqual({ total_cents: 9080, delivery_fee_cents: 800, change_for_cents: 10000, customer_phone: '11987654321' });
 });
 
-test('loja fechada mostra aviso e não deixa finalizar', async ({ page }) => {
+test('loja fechada não mostra o cardápio, só o aviso e o horário', async ({ page }) => {
   await db.query(`UPDATE store_settings SET open_mode = 'force_closed'`);
   await page.goto('/cardapio');
   await expect(page.getByText('Fechado', { exact: true })).toBeVisible();
-  await expect(page.getByText(/os pedidos estão pausados/)).toBeVisible();
-  await page.getByRole('button', { name: /Batata frita/ }).click();
-  await expect(page.getByRole('dialog').getByRole('button', { name: 'Loja fechada' })).toBeDisabled();
+  await expect(page.locator('.c-closed h2')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Batata frita/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '[TESTE] Lanches' })).toHaveCount(0);
+  await noHorizontalScroll(page);
   await db.query(`UPDATE store_settings SET open_mode = 'force_open'`);
 });
 
